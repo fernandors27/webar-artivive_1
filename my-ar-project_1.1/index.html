@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Artivive Style - AR Target Generator</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        body { background-color: #0f1015; color: #f4f5f6; min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 40px 20px; }
+        .header { text-align: center; margin-bottom: 30px; }
+        .header h1 { font-size: 2rem; font-weight: 700; background: linear-gradient(90deg, #fff, #8a8d93); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .header p { color: #8a8d93; font-size: 0.95rem; }
+        .app-container { background: #181920; border: 1px solid #282a36; width: 100%; max-width: 480px; border-radius: 20px; padding: 32px; box-shadow: 0 20px 40px rgba(0,0,0,0.6); }
+        .form-group { margin-bottom: 20px; }
+        label { display: block; font-size: 0.85rem; font-weight: 600; text-transform: uppercase; color: #a0a5b1; margin-bottom: 8px; }
+        .file-dropzone { border: 2px dashed #343746; border-radius: 12px; padding: 24px; text-align: center; background: #121319; cursor: pointer; transition: 0.3s; }
+        .file-dropzone:hover { border-color: #6366f1; background: #151722; }
+        .file-dropzone input { display: none; }
+        .file-dropzone p { font-size: 0.85rem; color: #6b7280; }
+        .file-dropzone span { color: #818cf8; font-weight: 600; }
+        .btn-primary { background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%); color: #fff; border: none; padding: 14px; width: 100%; border-radius: 10px; font-weight: 600; font-size: 1rem; cursor: pointer; }
+        .btn-download { background: #10b981; color: #fff; border: none; padding: 14px; width: 100%; border-radius: 10px; font-weight: 600; font-size: 1rem; cursor: pointer; margin-top: 12px; display: none; }
+        #statusText { margin-top: 15px; font-size: 0.85rem; color: #6366f1; text-align: center; font-weight: 600; }
+        .note { margin-top: 15px; padding: 10px; background: rgba(99, 102, 241, 0.1); border-left: 3px solid #6366f1; border-radius: 6px; font-size: 0.78rem; color: #a0a5b1; display: none; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <h1>WebAR Target Generator</h1>
+    <p>Ubah Karya Seni (PNG/JPG) Menjadi File AR Tracker (.mind)</p>
+</div>
+
+<div class="app-container">
+    <div class="form-group">
+        <label>Target Image (File dari assets/images/)</label>
+        <div class="file-dropzone" onclick="document.getElementById('pngInput').click()">
+            <p id="fileName">Klik untuk memilih file artwork</p>
+            <span>Pilih File Gambar</span>
+            <input type="file" id="pngInput" accept="image/png, image/jpeg" onchange="window.showFileName(this)">
+        </div>
+    </div>
+
+    <button class="btn-primary" onclick="window.generateARMarker()">Proses Menjadi File AR (.mind)</button>
+    <div id="statusText"></div>
+
+    <button id="downloadBtn" class="btn-download" onclick="window.downloadMindFile()">Download File .mind</button>
+    
+    <div id="instructionNote" class="note">
+        💡 <strong>Petunjuk:</strong> Setelah di-download, pindahkan file tersebut ke dalam folder: <br>
+        <code>assets/targets/</code> (misal beri nama <code>lukisan-1.mind</code>).
+    </div>
+</div>
+
+<script type="module">
+    // Menggunakan CDN JSDelivr sebagai pengganti Cloudflare
+    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.125.2/build/three.module.js';
+    import { Compiler } from 'https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image.prod.js';
+
+    let compiledBuffer = null;
+    let originalFileName = "target";
+
+    window.showFileName = function(input) {
+        if (input.files && input.files[0]) {
+            const file = input.files[0];
+            document.getElementById('fileName').innerText = file.name;
+            originalFileName = file.name.substring(0, file.name.lastIndexOf('.')) || "target";
+        }
+    };
+
+    function resizeImage(img, maxDimension = 1000) {
+        return new Promise((resolve) => {
+            let width = img.width;
+            let height = img.height;
+
+            if (width > maxDimension || height > maxDimension) {
+                if (width > height) {
+                    height = Math.round((height * maxDimension) / width);
+                    width = maxDimension;
+                } else {
+                    width = Math.round((width * maxDimension) / height);
+                    height = maxDimension;
+                }
+            }
+
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, width, height);
+
+            const resizedImg = new Image();
+            resizedImg.src = canvas.toDataURL('image/jpeg', 0.9);
+            resizedImg.onload = () => resolve(resizedImg);
+        });
+    }
+
+    window.generateARMarker = async function() {
+        const fileInput = document.getElementById('pngInput').files[0];
+        const status = document.getElementById('statusText');
+        const downloadBtn = document.getElementById('downloadBtn');
+        const instructionNote = document.getElementById('instructionNote');
+
+        if (!fileInput) {
+            alert("Pilih file gambar terlebih dahulu!");
+            return;
+        }
+
+        status.innerText = "Mengompresi & Menganalisis Gambar...";
+
+        const rawImg = new Image();
+        rawImg.src = URL.createObjectURL(fileInput);
+        
+        rawImg.onload = async () => {
+            try {
+                const img = await resizeImage(rawImg, 1000);
+                const compiler = new Compiler();
+                
+                await compiler.compileImageTargets([img], (progress) => {
+                    status.innerText = `Memproses fitur AR: ${progress.toFixed(1)}%`;
+                });
+
+                compiledBuffer = await compiler.exportData();
+                status.innerText = "Selesai! File target AR berhasil dibuat.";
+                downloadBtn.style.display = "block";
+                instructionNote.style.display = "block";
+            } catch (err) {
+                console.error("Detail Error:", err);
+                status.innerText = "Gagal memproses gambar. Disarankan memakai Online Compiler Resmi MindAR.";
+            }
+        };
+    };
+
+    window.downloadMindFile = function() {
+        if (!compiledBuffer) return;
+        const blob = new Blob([compiledBuffer], {type: 'application/octet-stream'});
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `${originalFileName}.mind`;
+        a.click();
+    };
+</script>
+
+</body>
+</html>
